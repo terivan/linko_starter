@@ -4,8 +4,8 @@ import (
 	"bufio"
 	"context"
 	"flag"
-	"io"
-	"log"
+	"fmt"
+	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
@@ -29,22 +29,44 @@ func main() {
 	os.Exit(status)
 }
 
-func initializeLogger(key string) *log.Logger {
+type closeFunc func() error
+
+func initializeLogger(key string) (*slog.Logger, closeFunc) {
 	logFile, ok := os.LookupEnv(key)
-	var logger *log.Logger
+	var logger *slog.Logger
 	if ok {
 		file, err := os.OpenFile(logFile, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
-		bufferedFile := bufio.NewWriterSize(file, 8192)
-		if err != nil {
-			log.Fatalf("failed to open log file: %v", err)
-		}
-		multiWriter := io.MultiWriter(os.Stderr, bufferedFile)
-		logger = log.New(multiWriter, "", log.LstdFlags)
-	} else {
-		logger = log.New(os.Stderr, "", log.Lshortfile)
-	}
 
-	return logger
+		if err != nil {
+			return logger, func() error { return err }
+		}
+
+		bufferedFile := bufio.NewWriterSize(file, 8192)
+
+		debugHandler := slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug})
+		infoHandler := slog.NewTextHandler(bufferedFile, &slog.HandlerOptions{Level: slog.LevelInfo})
+		// multiWriter := io.MultiWriter(os.Stderr, bufferedFile)
+		// logger = log.New(multiWriter, "", log.LstdFlags)
+		// logger = slog.New(slog.NewTextHandler(multiWriter, nil))
+		logger = slog.New(slog.NewMultiHandler(debugHandler, infoHandler))
+		cleanup := func() error {
+			bufferedFile.Flush()
+			err := file.Close()
+			if err != nil {
+				return err
+			}
+
+			return nil
+		}
+		return logger, cleanup
+	} else {
+		// logger = log.New(os.Stderr, "", log.Lshortfile)
+		logger = slog.New(slog.NewTextHandler(os.Stderr, nil))
+		cleanup := func() error {
+			return nil
+		}
+		return logger, cleanup
+	}
 }
 func run(ctx context.Context, cancel context.CancelFunc, httpPort int, dataDir string) int {
 	// f, err := os.OpenFile("linko.access.log", os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
@@ -55,32 +77,33 @@ func run(ctx context.Context, cancel context.CancelFunc, httpPort int, dataDir s
 	// accessLogger := log.New(f, "INFO:", log.Lshortfile)
 	// standardLogger := log.New(os.Stderr, "DEBUG:", log.Lshortfile)
 	key := "LINKO_LOG_FILE"
-	logger := initializeLogger(key)
-
+	logger, cleanup := initializeLogger(key)
+	defer cleanup()
 	st, err := store.New(dataDir, *logger)
 
 	if err != nil {
-		logger.Printf("failed to create store: %v", err)
+		logger.Error(fmt.Sprintf("failed to create store: %v", err))
 		return 1
 	}
 	s := newServer(*st, httpPort, cancel, *logger)
 	var serverErr error
 	go func() {
+		logger.Debug(fmt.Sprintf("Linko is running on http://localhost:%d", httpPort))
 		serverErr = s.start()
-		logger.Printf("Linko is running on http://localhost:%d", httpPort)
+
 	}()
 
 	<-ctx.Done()
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	logger.Printf("Linko is shutting down")
+	logger.Debug(fmt.Sprintf("Linko is shutting down"))
 	defer cancel()
 
 	if err := s.shutdown(shutdownCtx); err != nil {
-		logger.Printf("failed to shutdown server: %v", err)
+		logger.Error(fmt.Sprintf("failed to shutdown server: %v", err))
 		return 1
 	}
 	if serverErr != nil {
-		logger.Printf("server error: %v", serverErr)
+		logger.Error(fmt.Sprintf("server error: %v", serverErr))
 		return 1
 	}
 	return 0
