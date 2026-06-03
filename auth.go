@@ -24,7 +24,7 @@ func (s *server) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		username, password, ok := r.BasicAuth()
 		if !ok {
-			http.Error(w, "Unauthorized", http.StatusUnauthorized)
+			http.Error(w, fmt.Sprintf("Unauthorized: %v", http.StatusUnauthorized), http.StatusUnauthorized)
 			return
 		}
 		stored, exists := allowedUsers[username]
@@ -34,8 +34,10 @@ func (s *server) authMiddleware(next http.Handler) http.Handler {
 		}
 		ok, err := s.validatePassword(password, stored)
 		if err != nil {
-			s.logger.Error(fmt.Sprintf("error validating password for user: %s, error: %v", username, err))
-			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+			s.logger.Error("error validating password for user",
+				"username", username,
+				"error", err)
+			http.Error(w, fmt.Sprintf("Internal Server Error: %v", http.StatusInternalServerError), http.StatusInternalServerError)
 			return
 		}
 		if !ok {
@@ -53,7 +55,8 @@ func (s *server) validatePassword(password, stored string) (bool, error) {
 		return false, nil
 	}
 	if err != nil {
-		s.logger.Error(fmt.Sprintf("error validating password: %v", err))
+		s.logger.Error("error validating password",
+			"error", err)
 		return false, err
 	}
 	return true, nil

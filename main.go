@@ -44,7 +44,7 @@ func initializeLogger(key string) (*slog.Logger, closeFunc) {
 		bufferedFile := bufio.NewWriterSize(file, 8192)
 
 		debugHandler := slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug})
-		infoHandler := slog.NewTextHandler(bufferedFile, &slog.HandlerOptions{Level: slog.LevelInfo})
+		infoHandler := slog.NewJSONHandler(bufferedFile, &slog.HandlerOptions{Level: slog.LevelInfo})
 		// multiWriter := io.MultiWriter(os.Stderr, bufferedFile)
 		// logger = log.New(multiWriter, "", log.LstdFlags)
 		// logger = slog.New(slog.NewTextHandler(multiWriter, nil))
