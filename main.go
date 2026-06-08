@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -12,9 +13,13 @@ import (
 	"time"
 
 	"boot.dev/linko/internal/store"
+	pkgerr "github.com/pkg/errors"
 )
 
-// var logger = log.New(os.Stderr, "DEBUG: ", log.LstdFlags)
+type stackTracer interface {
+	error
+	StackTrace() pkgerr.StackTrace
+}
 
 func main() {
 
@@ -43,8 +48,8 @@ func initializeLogger(key string) (*slog.Logger, closeFunc) {
 
 		bufferedFile := bufio.NewWriterSize(file, 8192)
 
-		debugHandler := slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug})
-		infoHandler := slog.NewJSONHandler(bufferedFile, &slog.HandlerOptions{Level: slog.LevelInfo})
+		debugHandler := slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug, ReplaceAttr: replaceAttr})
+		infoHandler := slog.NewJSONHandler(bufferedFile, &slog.HandlerOptions{Level: slog.LevelInfo, ReplaceAttr: replaceAttr})
 		// multiWriter := io.MultiWriter(os.Stderr, bufferedFile)
 		// logger = log.New(multiWriter, "", log.LstdFlags)
 		// logger = slog.New(slog.NewTextHandler(multiWriter, nil))
@@ -61,13 +66,32 @@ func initializeLogger(key string) (*slog.Logger, closeFunc) {
 		return logger, cleanup
 	} else {
 		// logger = log.New(os.Stderr, "", log.Lshortfile)
-		logger = slog.New(slog.NewTextHandler(os.Stderr, nil))
+		logger = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
+			ReplaceAttr: replaceAttr}))
 		cleanup := func() error {
 			return nil
 		}
 		return logger, cleanup
 	}
 }
+
+func replaceAttr(groups []string, a slog.Attr) slog.Attr {
+	if a.Key == "error" {
+		err, _ := a.Value.Any().(error)
+		if stackErr, ok := errors.AsType[stackTracer](err); ok {
+			return slog.GroupAttrs("error", slog.Attr{
+				Key:   "message",
+				Value: slog.StringValue(stackErr.Error()),
+			}, slog.Attr{
+				Key:   "stack_trace",
+				Value: slog.StringValue(fmt.Sprintf("%+v", stackErr.StackTrace())),
+			})
+		}
+		// return a
+	}
+	return a
+}
+
 func run(ctx context.Context, cancel context.CancelFunc, httpPort int, dataDir string) int {
 	// f, err := os.OpenFile("linko.access.log", os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
 	// if err != nil {
